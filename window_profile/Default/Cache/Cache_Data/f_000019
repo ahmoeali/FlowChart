@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مُخطِّط — برنامج المخططات الانسيابية التعليمي</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+    <!-- ==================== الشريط العلوي (Top Bar) ==================== -->
+    <header class="topbar">
+        <!-- شعار البرنامج ومعلومات المدرسة والطالب -->
+        <div class="brand-section">
+            <div class="app-logo" title="مُخطِّط - لتعلم المخططات الانسيابية">💠</div>
+            <div class="brand-titles">
+                <div class="app-title">
+                    <span>مُخطِّط</span>
+                </div>
+                <div class="school-subtitle" id="schoolSubtitle">مختبر الحاسوب المدرسي — المرحلة الإعدادية</div>
+            </div>
+            <button class="student-badge" id="btnStudentInfo" title="اضغط لكتابة اسم الطالب والصف وعنوان الواجب">
+                <span>🧑‍🎓</span>
+                <span id="studentBadgeText">اسم الطالب: غير محدد</span>
+            </button>
+        </div>
+
+        <!-- أزرار التحكم بالتنفيذ والمحاكاة -->
+        <div class="toolbar-group exec-group">
+            <button class="tool-btn btn-run" id="btnRun" title="تشغيل المخطط خطوة بخطوة تلقائياً">
+                <span>▶️</span>
+                <span id="btnRunLabel">تشغيل</span>
+            </button>
+            <button class="tool-btn btn-step" id="btnStep" title="تنفيذ خطوة واحدة فقط (ممتاز للشرح)">
+                <span>⏭️</span>
+                <span>خطوة</span>
+            </button>
+            <button class="tool-btn btn-stop" id="btnResetExec" title="إيقاف وإعادة ضبط القيم" disabled>
+                <span>⏹️</span>
+                <span>إعادة</span>
+            </button>
+            <div class="speed-control" title="التحكم في سرعة التنفيذ">
+                <span>🐢</span>
+                <input type="range" id="speedSlider" min="1" max="5" step="1" value="3">
+                <span>🚀</span>
+            </div>
+        </div>
+
+        <!-- أزرار المشروع والتراجع والإعدادات -->
+        <div class="toolbar-group">
+            <button class="tool-btn btn-examples" id="btnExamples" title="فتح أمثلة وتمارين جاهزة من المنهج">
+                <span>📚</span>
+                <span>أمثلة جاهزة</span>
+            </button>
+            <button class="tool-btn" id="btnNewProject" title="بدء مخطط جديد">
+                <span>🏠</span>
+                <span>جديد</span>
+            </button>
+            <button class="tool-btn" id="btnOpenProject" title="فتح مشروع محفوظ (.flow)">
+                <span>📂</span>
+                <span>فتح</span>
+            </button>
+            <input type="file" id="fileInputOpen" accept=".flow,.json" style="display: none;">
+            <button class="tool-btn" id="btnSaveProject" title="حفظ المشروع للعودة إليه في حصة أخرى (.flow)">
+                <span>💾</span>
+                <span>حفظ</span>
+            </button>
+            <button class="tool-btn" id="btnExportPng" title="حفظ المخطط والنتائج كصورة PNG">
+                <span>🖼️</span>
+                <span>صورة</span>
+            </button>
+            <button class="tool-btn icon-only" id="btnUndo" title="تراجع عن آخر خطوة (Ctrl+Z)" disabled>↩️</button>
+            <button class="tool-btn icon-only" id="btnRedo" title="إعادة الخطوة (Ctrl+Y)" disabled>↪️</button>
+            <button class="tool-btn icon-only" id="btnSettings" title="إعدادات المظهر وإعدادات المعلم">⚙️</button>
+        </div>
+    </header>
+
+    <!-- ==================== مساحة العمل الرئيسية (3 أعمدة) ==================== -->
+    <main class="workspace">
+
+        <!-- 1. القائمة اليمنى: الأشكال الهندسية (Shapes Palette) -->
+        <aside class="panel">
+            <div class="panel-header">
+                <span>📐 الأشكال</span>
+                <span style="font-size: 11.5px; color: var(--text-muted); font-weight: 600;">اسحب أو اضغط</span>
+            </div>
+
+            <div class="shapes-list" id="shapesPalette">
+                <!-- بداية -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="start" title="اسحب إلى مساحة الرسم أو اضغط للإضافة">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <ellipse cx="40" cy="22" rx="36" ry="18" fill="var(--color-start)" fill-opacity="0.18" stroke="var(--color-start)" stroke-width="2.5"/>
+                        <text x="40" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--text-primary)">بداية</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">بداية المخطط</span>
+                        <span class="shape-desc">نقطة انطلاق البرنامج</span>
+                    </div>
+                </div>
+
+                <!-- إدخال -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="input" title="إدخال قيم المتغيرات (مثل أ=2، ب=3)">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <polygon points="16,6 76,6 64,38 4,38" fill="var(--color-input)" fill-opacity="0.18" stroke="var(--color-input)" stroke-width="2.5"/>
+                        <text x="40" y="27" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--text-primary)">إدخال</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">إدخال بيانات 📥</span>
+                        <span class="shape-desc">تحديد أو قراءة قيم المتغيرات</span>
+                    </div>
+                </div>
+
+                <!-- عملية حسابية -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="process" title="إجراء عملية حسابية مثل ج = أ + ب">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <rect x="6" y="6" width="68" height="32" rx="4" fill="var(--color-process)" fill-opacity="0.18" stroke="var(--color-process)" stroke-width="2.5"/>
+                        <text x="40" y="27" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--text-primary)">حساب</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">عملية حسابية 🧮</span>
+                        <span class="shape-desc">جمع، طرح، ضرب، قسمة</span>
+                    </div>
+                </div>
+
+                <!-- قرار / شرط -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="decision" title="التحقق من شرط (مثل هل ج > 10؟)">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <polygon points="40,3 76,22 40,41 4,22" fill="var(--color-decision)" fill-opacity="0.2" stroke="var(--color-decision)" stroke-width="2.5"/>
+                        <text x="40" y="26" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--text-primary)">هل أ&gt;ب؟</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">قرار / تحقق 🔀</span>
+                        <span class="shape-desc">مقارنة يتفرع منها (نعم / لا)</span>
+                    </div>
+                </div>
+
+                <!-- طباعة / إخراج -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="output" title="طباعة قيمة متغير أو رسالة على الشاشة">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <polygon points="16,6 76,6 64,38 4,38" fill="var(--color-output)" fill-opacity="0.18" stroke="var(--color-output)" stroke-width="2.5"/>
+                        <text x="40" y="27" text-anchor="middle" font-size="12" font-weight="bold" fill="var(--text-primary)">اطبع</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">طباعة ناتج 📤</span>
+                        <span class="shape-desc">إظهار النتيجة مثل (اطبع ج)</span>
+                    </div>
+                </div>
+
+                <!-- نهاية -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="end" title="نهاية المخطط الانسيابي">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <ellipse cx="40" cy="22" rx="36" ry="18" fill="var(--color-end)" fill-opacity="0.18" stroke="var(--color-end)" stroke-width="2.5"/>
+                        <text x="40" y="27" text-anchor="middle" font-size="13" font-weight="bold" fill="var(--text-primary)">نهاية</text>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">نهاية المخطط</span>
+                        <span class="shape-desc">إيقاف وإنهاء البرنامج</span>
+                    </div>
+                </div>
+
+                <!-- دائرة ربط -->
+                <div class="shape-palette-item" draggable="true" data-shape-type="connector" title="نقطة تجميع وتوصيل الأسهم">
+                    <svg class="shape-preview-svg" viewBox="0 0 80 44">
+                        <circle cx="40" cy="22" r="16" fill="var(--color-connector)" fill-opacity="0.18" stroke="var(--color-connector)" stroke-width="2.5"/>
+                    </svg>
+                    <div class="shape-info">
+                        <span class="shape-name">نقطة ربط ⚪</span>
+                        <span class="shape-desc">لتجميع مسارات الأسهم</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="helper-tip-box">
+                <strong>💡 كيف تستخدم البرنامج؟</strong>
+                1. اسحب الشكل إلى الوسط (أو اضغط عليه).<br>
+                2. اضغط مرتين على الشكل لتعديل العملية.<br>
+                3. اسحب من النقطة الدائرية لتوصيل سهم.
+            </div>
+        </aside>
+
+        <!-- 2. المساحة الوسطى: لوحة الرسم التفاعلية (Canvas) -->
+        <section class="panel canvas-panel show-grid" id="canvasPanel">
+            <div class="canvas-StatusBar">
+                <div class="status-pill" id="executionStatusPill">
+                    <span id="statusEmoji">✨</span>
+                    <span id="statusText">جاهز للرسم والتنفيذ — اضغط مرتين على أي شكل لتعديله</span>
+                </div>
+
+                <div class="zoom-controls">
+                    <button class="zoom-btn" id="btnZoomIn" title="تكبير">+</button>
+                    <span class="zoom-level" id="zoomLevelText">100%</span>
+                    <button class="zoom-btn" id="btnZoomOut" title="تصغير">−</button>
+                    <button class="zoom-btn" id="btnZoomReset" title="توسيط وإعادة الحجم الطبيعي">🎯</button>
+                </div>
+            </div>
+
+            <div class="canvas-viewport" id="canvasViewport">
+                <div class="canvas-stage" id="canvasStage">
+                    <!-- طبقة الأسهم SVG -->
+                    <svg class="connections-svg" id="connectionsSvg">
+                        <defs>
+                            <marker id="arrowhead-default" markerWidth="9" markerHeight="7" refX="7.5" refY="3.5" orient="auto">
+                                <polygon points="0 0, 9 3.5, 0 7" fill="#475569" />
+                            </marker>
+                            <marker id="arrowhead-active" markerWidth="9" markerHeight="7" refX="7.5" refY="3.5" orient="auto">
+                                <polygon points="0 0, 9 3.5, 0 7" fill="#f59e0b" />
+                            </marker>
+                            <marker id="arrowhead-selected" markerWidth="9" markerHeight="7" refX="7.5" refY="3.5" orient="auto">
+                                <polygon points="0 0, 9 3.5, 0 7" fill="#2563eb" />
+                            </marker>
+                        </defs>
+                        <g id="connectionsGroup"></g>
+                        <!-- خط السهم المؤقت أثناء السحب -->
+                        <path id="tempDragArrow" d="" fill="none" stroke="#2563eb" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowhead-selected)" style="display:none;" />
+                        <!-- النقطة المضيئة المتحركة أثناء التنفيذ -->
+                        <circle id="flowRunnerDot" class="flow-runner-dot" r="8" cx="0" cy="0" style="display:none;" />
+                    </svg>
+
+                    <!-- طبقة الأشكال -->
+                    <div class="nodes-layer" id="nodesLayer"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. القائمة اليسرى: العمليات، النواتج، القيم الحالية، والخوارزمية -->
+        <aside class="panel">
+            <div class="left-panel-tabs">
+                <button class="left-tab-btn active" data-left-tab="trace" id="tabBtnTrace">📊 العمليات والنواتج</button>
+                <button class="left-tab-btn" data-left-tab="pseudo" id="tabBtnPseudo">📝 خطوات الخوارزمية</button>
+            </div>
+
+            <!-- التبويب الأول: العمليات والنواتج والقيم الحالية (مطابق لصور المعلم) -->
+            <div class="left-panel-body" id="leftTabTrace">
+                <!-- 1. العمليات -->
+                <div class="monitor-card">
+                    <div class="monitor-card-title">
+                        <span>⚙️ العمليات</span>
+                        <span style="font-size: 11.5px; color: var(--text-muted);" id="opsCountBadge">0</span>
+                    </div>
+                    <div class="trace-table-container" id="operationsList">
+                        <div class="empty-placeholder">ستظهر المعادلات المنفذة هنا بالترتيب عند الضغط على (تشغيل ▶️)</div>
+                    </div>
+                </div>
+
+                <!-- 2. النواتج -->
+                <div class="monitor-card">
+                    <div class="monitor-card-title">
+                        <span>📈 النواتج</span>
+                        <span style="font-size: 11.5px; color: var(--text-muted);" id="resultsCountBadge">0</span>
+                    </div>
+                    <div class="trace-table-container" id="resultsList">
+                        <div class="empty-placeholder">ستظهر نتائج كل عملية حسابية هنا خطوة بخطوة</div>
+                    </div>
+                </div>
+
+                <!-- 3. القيم الحالية -->
+                <div class="monitor-card">
+                    <div class="monitor-card-title">
+                        <span>📦 القيم الحالية (الذاكرة)</span>
+                    </div>
+                    <div class="current-vars-grid" id="currentVarsList">
+                        <div class="empty-placeholder">لا توجد متغيرات في الذاكرة بعد</div>
+                    </div>
+                </div>
+
+                <!-- 4. شاشة المخرجات (نتيجة أمر اطبع) -->
+                <div class="monitor-card">
+                    <div class="monitor-card-title">
+                        <span>🖥️ شاشة الطباعة</span>
+                    </div>
+                    <div class="screen-output-box" id="screenOutputBox">
+                        <span style="color: #64748b; font-size: 12.5px;">بانتظار أمر (اطبع)...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- التبويب الثاني: الخوارزمية النصية المتولدة تلقائياً -->
+            <div class="left-panel-body" id="leftTabPseudo" style="display: none;">
+                <div class="monitor-card" style="flex: 1;">
+                    <div class="monitor-card-title">
+                        <span>📝 خطوات الحل (الخوارزمية النصية)</span>
+                    </div>
+                    <div class="pseudocode-list" id="pseudocodeList"></div>
+                </div>
+            </div>
+        </aside>
+
+    </main>
+
+    <!-- ==================== نافذة المحرر المرئي الذكي للأشكال ==================== -->
+    <div class="modal-backdrop" id="nodeEditorModal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="nodeEditorTitle">✏️ تعديل الشكل</h3>
+                <button class="modal-close-btn" id="btnCloseNodeEditor">✕</button>
+            </div>
+            <div class="modal-body" id="nodeEditorBody">
+                <!-- يتم تعبئتها ديناميكياً حسب نوع الشكل -->
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" id="btnCancelNodeEditor">إلغاء</button>
+                <button class="btn-primary" id="btnSaveNodeEditor">حفظ التعديل ✅</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== نافذة الإدخال التفاعلي أثناء التشغيل ==================== -->
+    <div class="modal-backdrop" id="runtimeInputModal">
+        <div class="modal-card" style="max-width: 420px;">
+            <div class="modal-header">
+                <h3>📥 إدخال قيمة المتغير</h3>
+            </div>
+            <div class="modal-body">
+                <p id="runtimeInputPrompt" style="font-size: 16px; font-weight: 800; text-align: center;"></p>
+                <input type="number" id="runtimeInputField" class="form-input" style="font-size: 20px; text-align: center;" placeholder="اكتب الرقم هنا..." value="0">
+            </div>
+            <div class="modal-footer">
+                <button class="btn-primary" id="btnSubmitRuntimeInput" style="width: 100%;">إدخال ومتابعة التنفيذ ▶️</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== نافذة بيانات الطالب والواجب ==================== -->
+    <div class="modal-backdrop" id="studentInfoModal">
+        <div class="modal-card" style="max-width: 460px;">
+            <div class="modal-header">
+                <h3>🧑‍🎓 بيانات الطالب والواجب</h3>
+                <button class="modal-close-btn" id="btnCloseStudentInfo">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="editor-section">
+                    <label class="editor-label">اسم الطالب / الطالبة:</label>
+                    <input type="text" id="inputStudentName" class="form-input" placeholder="مثال: أحمد محمد">
+                </div>
+                <div class="editor-section">
+                    <label class="editor-label">الصف / الفصل:</label>
+                    <input type="text" id="inputStudentClass" class="form-input" placeholder="مثال: الثاني الإعدادي - أ">
+                </div>
+                <div class="editor-section">
+                    <label class="editor-label">عنوان المخطط / التمرين:</label>
+                    <input type="text" id="inputProjectTitle" class="form-input" placeholder="مثال: مخطط جمع عددين">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" id="btnCancelStudentInfo">إلغاء</button>
+                <button class="btn-primary" id="btnSaveStudentInfo">حفظ البيانات ✅</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== نافذة الأمثلة والتمارين الجاهزة ==================== -->
+    <div class="modal-backdrop" id="examplesModal">
+        <div class="modal-card modal-lg">
+            <div class="modal-header">
+                <h3>📚 أمثلة وتمارين المنهج الجاهزة</h3>
+                <button class="modal-close-btn" id="btnCloseExamples">✕</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 13.5px; color: var(--text-secondary);">اختر أي مثال ليتم رسمه فوراً على اللوحة، ويمكنك تشغيله أو تعديل العمليات بداخله بحرية:</p>
+                <div class="examples-grid" id="examplesGrid"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" id="btnCloseExamplesFooter">إغلاق</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== نافذة الإعدادات (طالب + معلم محمي بكلمة سر) ==================== -->
+    <div class="modal-backdrop" id="settingsModal">
+        <div class="modal-card modal-lg">
+            <div class="modal-header">
+                <h3>⚙️ إعدادات البرنامج</h3>
+                <button class="modal-close-btn" id="btnCloseSettings">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="settings-tabs">
+                    <button class="settings-tab-btn active" id="tabBtnStudentSettings">🎨 المظهر والألوان والخطوط</button>
+                    <button class="settings-tab-btn" id="tabBtnTeacherSettings">🔒 إعدادات المعلم (محمي)</button>
+                </div>
+
+                <!-- تبويب 1: إعدادات المظهر والألوان والخطوط -->
+                <div id="studentSettingsPane" style="display: flex; flex-direction: column; gap: 14px;">
+                    <div id="studentCustomizationNotice" style="display:none; padding: 10px; background: #fef3c7; color: #92400e; border-radius: 8px; font-size: 13px; font-weight: 700;">
+                        🔒 قام المعلم بتثبيت الألوان والخطوط الافتراضية للمعمل.
+                    </div>
+
+                    <div class="settings-grid">
+                        <div class="editor-section">
+                            <label class="editor-label">سمة العرض (Theme):</label>
+                            <select id="setTheme" class="form-select">
+                                <option value="light">☀️ نهاري مريح (افتراضي)</option>
+                                <option value="dark">🌙 ليلي داكن (Dark Mode)</option>
+                                <option value="projector">📽️ وضع السبورة الذكية / البروجكتور (تباين عالٍ)</option>
+                            </select>
+                        </div>
+                        <div class="editor-section">
+                            <label class="editor-label">شبكة خلفية الرسم:</label>
+                            <select id="setGrid" class="form-select">
+                                <option value="both">إظهار الشبكة + محاذاة تلقائية</option>
+                                <option value="show">إظهار الشبكة فقط</option>
+                                <option value="none">إخفاء الشبكة</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="customColorsAndFontsGroup" style="display: flex; flex-direction: column; gap: 14px;">
+                        <div class="settings-grid">
+                            <div class="editor-section">
+                                <label class="editor-label">نوع الخط داخل الأشكال:</label>
+                                <select id="setFontFamily" class="form-select">
+                                    <option value="'Segoe UI', 'Tajawal', 'Cairo', Tahoma, sans-serif">خط حديث دائري (واضح)</option>
+                                    <option value="Tahoma, Arial, sans-serif">خط كلاسيكي (Tahoma)</option>
+                                    <option value="'Courier New', Consolas, monospace">خط برمجي عريض</option>
+                                </select>
+                            </div>
+                            <div class="editor-section">
+                                <label class="editor-label">حجم الخط ولون النص داخل الأشكال:</label>
+                                <div style="display: flex; gap: 8px; align-items: center;">
+                                    <select id="setFontSize" class="form-select">
+                                        <option value="14px">صغير (14)</option>
+                                        <option value="16px">متوسط (16 - افتراضي)</option>
+                                        <option value="19px">كبير (19 - للسبورة)</option>
+                                        <option value="22px">كبير جداً (22)</option>
+                                    </select>
+                                    <input type="color" id="setShapeTextColor" value="#0f172a" title="لون النص داخل الأشكال" style="width: 48px; height: 38px; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer;">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="editor-section">
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <label class="editor-label">الألوان الافتراضية للأشكال الهندسية:</label>
+                                <button class="btn-secondary" id="btnResetDefaultColors" style="padding: 4px 10px; font-size: 12px;">🔄 استعادة الألوان الأصلية</button>
+                            </div>
+                            <div class="settings-grid">
+                                <div class="color-picker-item">
+                                    <span>🟢 شكل البداية</span>
+                                    <input type="color" id="colStart" value="#10b981">
+                                </div>
+                                <div class="color-picker-item">
+                                    <span>🔴 شكل النهاية</span>
+                                    <input type="color" id="colEnd" value="#f43f5e">
+                                </div>
+                                <div class="color-picker-item">
+                                    <span>🔵 شكل الإدخال</span>
+                                    <input type="color" id="colInput" value="#0ea5e9">
+                                </div>
+                                <div class="color-picker-item">
+                                    <span>🟣 العملية الحسابية</span>
+                                    <input type="color" id="colProcess" value="#6366f1">
+                                </div>
+                                <div class="color-picker-item">
+                                    <span>🟠 القرار / الشرط</span>
+                                    <input type="color" id="colDecision" value="#f59e0b">
+                                </div>
+                                <div class="color-picker-item">
+                                    <span>🩵 شكل الطباعة</span>
+                                    <input type="color" id="colOutput" value="#14b8a6">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- تبويب 2: إعدادات المعلم المحمية بكلمة سر (الافتراضية: FlowChart) -->
+                <div id="teacherSettingsPane" style="display: none; flex-direction: column; gap: 14px;">
+                    <!-- شاشة القفل -->
+                    <div class="teacher-lock-box" id="teacherLockBox">
+                        <div style="font-size: 34px;">🔐</div>
+                        <h4 style="font-size: 16px;">منطقة خاصة بالمعلم</h4>
+                        <p style="font-size: 13px; color: var(--text-secondary);">أدخل كلمة سر المعلم لتعديل بيانات المدرسة أو قفل الإعدادات للطلاب:</p>
+                        <div style="display: flex; gap: 8px; width: 100%; max-width: 320px;">
+                            <input type="password" id="teacherPasswordInput" class="form-input" placeholder="كلمة السر..." style="text-align: center;">
+                            <button class="btn-primary" id="btnUnlockTeacher">دخول</button>
+                        </div>
+                        <span id="teacherPasswordError" style="color: var(--accent-danger); font-size: 12.5px; font-weight: 700; display: none;">❌ كلمة السر غير صحيحة</span>
+                    </div>
+
+                    <!-- محتوى إعدادات المعلم بعد فتح القفل -->
+                    <div id="teacherUnlockedContent" style="display: none; flex-direction: column; gap: 14px;">
+                        <div class="settings-grid">
+                            <div class="editor-section">
+                                <label class="editor-label">🏫 اسم المدرسة / المعمل (يظهر في الأعلى وفي الصور):</label>
+                                <input type="text" id="setSchoolName" class="form-input" placeholder="مثال: مدرسة النور الإعدادية - مختبر الحاسوب">
+                            </div>
+                            <div class="editor-section">
+                                <label class="editor-label">🔗 رابط المشروع المفتوح المصدر (GitHub):</label>
+                                <input type="url" id="setGithubUrl" class="form-input" placeholder="https://github.com/..." dir="ltr">
+                            </div>
+                        </div>
+
+                        <div class="settings-grid">
+                            <div class="editor-section">
+                                <label class="editor-label">🔢 شكل الأرقام في المخطط والنتائج:</label>
+                                <select id="setNumeralFormat" class="form-select">
+                                    <option value="western">الأرقام العربية الغربية (1, 2, 3)</option>
+                                    <option value="eastern">الأرقام العربية الشرقية (١، ٢، ٣)</option>
+                                </select>
+                            </div>
+                            <div class="editor-section">
+                                <label class="editor-label">🔁 الحد الأقصى للخطوات (الحماية من الحلقات اللانهائية):</label>
+                                <input type="number" id="setMaxLoopSteps" class="form-input" min="10" max="500" value="60">
+                            </div>
+                        </div>
+
+                        <div class="settings-grid">
+                            <div class="color-picker-item">
+                                <span>🔒 منع الطلاب من تغيير الألوان والخطوط</span>
+                                <input type="checkbox" id="setLockStudentColors" style="width: 20px; height: 20px;">
+                            </div>
+                            <div class="color-picker-item">
+                                <span>🔇 كتم الأصوات في المعمل</span>
+                                <input type="checkbox" id="setMuteAudio" style="width: 20px; height: 20px;">
+                            </div>
+                        </div>
+
+                        <div class="editor-section" style="background: var(--bg-panel-header); padding: 12px; border-radius: 10px; border: 1.5px solid var(--border-color);">
+                            <label class="editor-label">📚 إضافة المخطط الحالي إلى "أمثلة وتمارين المنهج":</label>
+                            <div style="display: flex; gap: 8px;">
+                                <input type="text" id="customExampleTitle" class="form-input" placeholder="اسم التمرين الجديد (مثال: واجب الحصة 3 - حساب المتوسط)">
+                                <button class="btn-primary" id="btnAddCustomExample" style="white-space: nowrap;">➕ إضافة للأمثلة</button>
+                            </div>
+                        </div>
+
+                        <div class="editor-section" style="background: var(--bg-panel-header); padding: 12px; border-radius: 10px; border: 1.5px solid var(--border-color);">
+                            <label class="editor-label">🔑 تغيير كلمة سر المعلم (الافتراضية FlowChart):</label>
+                            <div style="display: flex; gap: 8px;">
+                                <input type="password" id="newTeacherPassword" class="form-input" placeholder="اكتب كلمة السر الجديدة...">
+                                <button class="btn-secondary" id="btnChangeTeacherPassword" style="white-space: nowrap;">تحديث كلمة السر</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer" style="justify-content: space-between;">
+                <div id="githubFooterLink" style="font-size: 12.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+                    <span>🌟 مشروع تعليمي مفتوح المصدر</span>
+                    <a href="#" id="githubAnchor" target="_blank" style="color: var(--accent-primary); font-weight: 700; display: none;">GitHub</a>
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <button class="btn-primary" id="btnSaveSettings">حفظ وإغلاق ✅</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- حاوية الرسائل والتنبيهات الذكية -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <!-- ملفات الجافاسكربت -->
+    <script src="js/settings.js"></script>
+    <script src="js/examples.js"></script>
+    <script src="js/editor.js"></script>
+    <script src="js/executor.js"></script>
+    <script src="js/canvas.js"></script>
+</body>
+</html>
