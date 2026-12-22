@@ -10,7 +10,19 @@
 [![RTL](https://img.shields.io/badge/Language-Arabic%20(RTL)-0ea5e9)](https://github.com/ahmoeali/FlowChart)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
+<br />
+
+[![تحميل البرنامج لنظام Windows](https://img.shields.io/badge/⬇️_تحميل_البرنامج_مباشرة-FlowChart__School.exe_(Windows)-10b981?style=for-the-badge)](https://github.com/ahmoeali/FlowChart/releases/latest)
+
 </div>
+
+---
+
+## ⬇️ التحميل المباشر للمدارس والمعلمين (بدون تثبيت Python)
+
+1. افتح صفحة **[آخر إصدار (Releases)](https://github.com/ahmoeali/FlowChart/releases/latest)**.
+2. حمّل الملف **`FlowChart_School.exe`** من قسم **Assets**.
+3. شغّل الملف بنقرتين مباشرة على حاسوب المدرسة (يعمل دون إنترنت أو أي متطلبات إضافية).
 
 ---
 
