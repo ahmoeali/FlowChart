@@ -1,7 +1,7 @@
 """النافذة الرئيسية لتطبيق مُخطِّط — نقطة التجميع (Composition Root) بين الخدمات واللوحات."""
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QKeySequence
+from PyQt5.QtGui import QIcon, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
 )
 
 from .canvas_widget import FlowCanvasWidget
+from .constants import get_resource_path
 from .dialogs.examples_dialog import ExamplesDialog
 from .dialogs.node_editor_dialog import NodeEditorDialog
 from .dialogs.settings_dialog import SettingsDialog
@@ -43,6 +44,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("مُخطِّط — برنامج المخططات الانسيابية التعليمي")
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1340, 840)
+
+        icon_path = get_resource_path("flowchart_app/assets/icon.ico")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -120,10 +125,16 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(14, 8, 14, 8)
         lay.setSpacing(10)
 
-        logo = QLabel("💠")
+        logo = QLabel()
         logo.setObjectName("appLogo")
         logo.setFixedSize(44, 44)
         logo.setAlignment(Qt.AlignCenter)
+        logo_png = get_resource_path("flowchart_app/assets/icon.png")
+        if logo_png.exists():
+            pixmap = QPixmap(str(logo_png)).scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            logo.setPixmap(pixmap)
+        else:
+            logo.setText("💠")
         lay.addWidget(logo)
 
         title_col = QVBoxLayout()

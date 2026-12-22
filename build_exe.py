@@ -12,6 +12,8 @@ ROOT_DIR = Path(__file__).resolve().parent
 APP_NAME = "FlowChart_School"
 MAIN_SCRIPT = ROOT_DIR / "main.py"
 OUTPUT_EXE = ROOT_DIR / f"{APP_NAME}.exe"
+ASSETS_DIR = ROOT_DIR / "flowchart_app" / "assets"
+ICON_PATH = ASSETS_DIR / "icon.ico"
 
 
 def ensure_pyinstaller():
@@ -39,8 +41,12 @@ def build():
         "--clean",
         "--name",
         APP_NAME,
-        str(MAIN_SCRIPT),
     ]
+    if ICON_PATH.exists():
+        cmd.append(f"--icon={ICON_PATH}")
+    if ASSETS_DIR.exists():
+        cmd.append(f"--add-data={ASSETS_DIR};flowchart_app/assets")
+    cmd.append(str(MAIN_SCRIPT))
     print("Running:", " ".join(cmd))
     res = subprocess.run(cmd, cwd=str(ROOT_DIR))
     if res.returncode != 0:

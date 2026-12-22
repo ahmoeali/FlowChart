@@ -1,7 +1,17 @@
 """الثوابت والقيم الافتراضية لتطبيق مُخطِّط."""
 
+import sys
+from pathlib import Path
+
 # رابط المستودع الرسمي ثابت وغير قابل للتغيير من قبل أي مستخدم بأي نوع من الصلاحيات
 GITHUB_REPO_URL = "https://github.com/ahmoeali/FlowChart"
+
+
+def get_resource_path(relative_path: str) -> Path:
+    """الحصول على مسار الموارد (مثل الأيقونة) سواء أثناء التطوير أو داخل ملف PyInstaller."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / relative_path
+    return Path(__file__).resolve().parent.parent / relative_path
 
 DEFAULT_COLORS = {
     "start": "#10b981",
