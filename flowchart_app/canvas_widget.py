@@ -1,31 +1,23 @@
-"""مساحة الرسم التفاعلية (QGraphicsView) مع السحب والإفلات والتراجع وحفظ .flow وتصدير PNG."""
+"""مساحة الرسم التفاعلية (QGraphicsView) مفوضة لخدمات HistoryStack و FlowRepository و PngReportExporter."""
 
 import copy
-import json
-import time
+import uuid
+from typing import Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt5.QtGui import (
-    QBrush,
-    QColor,
-    QFont,
-    QFontMetrics,
-    QImage,
-    QPainter,
-    QPainterPath,
-    QPen,
-)
+from PyQt5.QtCore import QRectF, Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QGraphicsPathItem, QGraphicsScene, QGraphicsView
 
-from .constants import DEFAULT_COLORS, get_decision_visual_glyph
-from .graphics_items import (
-    ConnectionItem,
-    FlowNodeItem,
-    RunnerDotItem,
-    format_process_expr,
-    get_node_size,
-)
+from .domain.expressions import next_comparator, next_operator
+from .graphics_items import ConnectionItem, FlowNodeItem, RunnerDotItem, get_node_size
+from .services.flow_repository import FlowRepository
+from .services.history import HistoryStack
+from .services.png_exporter import PngReportExporter
 from .styles import get_theme_palette
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
 
 def get_default_node_data(node_type: str) -> dict:
@@ -60,7 +52,9 @@ class FlowCanvasWidget(QGraphicsView):
     def __init__(self, settings_manager, parent=None):
         super().__init__(parent)
         self.settings_manager = settings_manager
-        self.autosave_file = settings_manager.data_dir / "autosave.flow"
+        self.repository = FlowRepository(settings_manager.data_dir)
+        self.history = HistoryStack(max_size=50)
+        self.png_exporter = PngReportExporter()
 
         # إبقاء اتجاه إحداثيات المشهد LTR لتطابق صيغة ملفات .flow مباشرة
         self.setLayoutDirection(Qt.LeftToRight)
@@ -74,18 +68,18 @@ class FlowCanvasWidget(QGraphicsView):
         self.setFrameShape(QGraphicsView.NoFrame)
         self.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
 
-        self.node_items = {}  # id -> FlowNodeItem
-        self.conn_items = {}  # id -> ConnectionItem
+        self.node_items: dict[str, FlowNodeItem] = {}
+        self.conn_items: dict[str, ConnectionItem] = {}
         self.runner_dot = RunnerDotItem()
         self.scene.addItem(self.runner_dot)
 
         self.zoom_scale = 1.0
-        self.history_stack = []
-        self.history_index = -1
-
-        # حالة سحب سهم جديد
-        self._dragging_arrow = None  # dict: from_node, from_port, temp_item, hover_target
+        self._dragging_arrow = None
         self.scene.selectionChanged.connect(self._on_scene_selection_changed)
+
+    @property
+    def autosave_file(self):
+        return self.repository.autosave_file
 
     def _on_scene_selection_changed(self):
         selected_nodes = [it for it in self.scene.selectedItems() if isinstance(it, FlowNodeItem)]
@@ -149,8 +143,7 @@ class FlowCanvasWidget(QGraphicsView):
     def start_arrow_drag(self, from_node: FlowNodeItem, from_port: str):
         start_pt = from_node.get_port_scene_pos(from_port)
         temp_item = QGraphicsPathItem()
-        pen = QPen(QColor("#2563eb"), 3.0, Qt.DashLine, Qt.RoundCap)
-        temp_item.setPen(pen)
+        temp_item.setPen(QPen(QColor("#2563eb"), 3.0, Qt.DashLine, Qt.RoundCap))
         temp_item.setZValue(30)
         path = QPainterPath()
         path.moveTo(start_pt)
@@ -227,17 +220,60 @@ class FlowCanvasWidget(QGraphicsView):
         super().keyPressEvent(event)
 
     # ===== عمليات الرسم =====
+    def _create_node_item(self, node_id: str, node_type: str, x: float, y: float, data: dict) -> FlowNodeItem:
+        item = FlowNodeItem(
+            node_id=node_id,
+            node_type=node_type,
+            x=x,
+            y=y,
+            data=data,
+            settings_provider=lambda: self.settings_manager.settings,
+            format_num_fn=self.settings_manager.format_num,
+        )
+        item.positionMoving.connect(self.update_connections_for_node)
+        item.positionCommitted.connect(lambda _nid: self.save_history_state())
+        item.editRequested.connect(self.nodeEditRequested.emit)
+        item.operatorCycleRequested.connect(self.cycle_node_operator)
+        item.deleteRequested.connect(self.delete_node)
+        item.portDragStarted.connect(self.start_arrow_drag)
+        self.scene.addItem(item)
+        self.node_items[node_id] = item
+        return item
+
+    def _create_connection_item(self, conn_id: str, from_id: str, from_port: str, to_id: str):
+        fn = self.node_items.get(from_id)
+        tn = self.node_items.get(to_id)
+        if not fn or not tn:
+            return
+        item = ConnectionItem(
+            conn_id=conn_id,
+            from_node=fn,
+            from_port=from_port,
+            to_node=tn,
+            theme_provider=lambda: self.settings_manager.settings.get("theme", "light"),
+            on_delete=self.delete_connection,
+        )
+        self.scene.addItem(item)
+        self.conn_items[conn_id] = item
+
+    def _try_auto_connect(self, from_node: FlowNodeItem, to_node_id: str):
+        if from_node.node_type == "end":
+            return
+        port = "yes" if from_node.node_type == "decision" else "out"
+        exists = any(
+            c.from_node.node_id == from_node.node_id and c.from_port in ("out", "yes")
+            for c in self.conn_items.values()
+        )
+        if not exists:
+            self._create_connection_item(_new_id("conn"), from_node.node_id, port, to_node_id)
+
     def add_shape_auto(self, shape_type: str):
         selected = [it for it in self.scene.selectedItems() if isinstance(it, FlowNodeItem)]
         ref_node = selected[0] if selected else (list(self.node_items.values())[-1] if self.node_items else None)
-        if ref_node:
-            nx = ref_node.x()
-            ny = ref_node.y() + ref_node.h + 36
-        else:
-            nx, ny = 290, 40
+        nx, ny = (ref_node.x(), ref_node.y() + ref_node.h + 36) if ref_node else (290, 40)
         self.add_new_shape(shape_type, nx, ny, auto_from=ref_node)
 
-    def add_new_shape(self, shape_type: str, x: float, y: float, auto_from=None):
+    def add_new_shape(self, shape_type: str, x: float, y: float, auto_from: Optional[FlowNodeItem] = None):
         if shape_type == "start":
             for n in self.node_items.values():
                 if n.node_type == "start":
@@ -245,29 +281,16 @@ class FlowCanvasWidget(QGraphicsView):
                     self.toastRequested.emit("يوجد شكل (بداية) بالفعل في المخطط! تم تحديده لك.", "info")
                     return
 
+        x, y = max(20.0, x), max(20.0, y)
         if self.settings_manager.settings.get("gridMode") == "both":
-            x = round(max(20.0, x) / 12.0) * 12.0
-            y = round(max(20.0, y) / 12.0) * 12.0
-        else:
-            x = max(20.0, x)
-            y = max(20.0, y)
+            x = round(x / 12.0) * 12.0
+            y = round(y / 12.0) * 12.0
 
-        node_id = f"node_{int(time.time() * 1000)}_{len(self.node_items)}"
-        node = FlowNodeItem(node_id, shape_type, x, y, get_default_node_data(shape_type), self)
-        self.scene.addItem(node)
-        self.node_items[node_id] = node
+        node_id = _new_id("node")
+        node = self._create_node_item(node_id, shape_type, x, y, get_default_node_data(shape_type))
 
-        # توصيل تلقائي ذكي
-        if auto_from is not None and auto_from.node_type != "end" and shape_type != "start":
-            port = "yes" if auto_from.node_type == "decision" else "out"
-            exists = any(c.from_node.node_id == auto_from.node_id and c.from_port == port for c in self.conn_items.values())
-            if not exists:
-                self._create_connection_item(
-                    f"conn_{int(time.time() * 1000)}_{len(self.conn_items)}",
-                    auto_from.node_id,
-                    port,
-                    node_id,
-                )
+        if auto_from is not None and shape_type != "start":
+            self._try_auto_connect(auto_from, node_id)
         elif shape_type != "start":
             for cand in self.node_items.values():
                 if (
@@ -277,32 +300,12 @@ class FlowCanvasWidget(QGraphicsView):
                     and node.y() > cand.y()
                     and node.y() - cand.y() < 190
                 ):
-                    port = "yes" if cand.node_type == "decision" else "out"
-                    exists = any(
-                        c.from_node.node_id == cand.node_id and c.from_port in ("out", "yes")
-                        for c in self.conn_items.values()
-                    )
-                    if not exists:
-                        self._create_connection_item(
-                            f"conn_{int(time.time() * 1000)}_{len(self.conn_items)}",
-                            cand.node_id,
-                            port,
-                            node_id,
-                        )
-                        break
+                    self._try_auto_connect(cand, node_id)
+                    break
 
         self.select_node(node_id)
         self.save_history_state()
         self.settings_manager.play_sound("pop")
-
-    def _create_connection_item(self, conn_id: str, from_id: str, from_port: str, to_id: str):
-        fn = self.node_items.get(from_id)
-        tn = self.node_items.get(to_id)
-        if not fn or not tn:
-            return
-        item = ConnectionItem(conn_id, fn, from_port, tn, self)
-        self.scene.addItem(item)
-        self.conn_items[conn_id] = item
 
     def add_connection(self, from_id: str, from_port: str, to_id: str):
         if from_id == to_id:
@@ -314,8 +317,7 @@ class FlowCanvasWidget(QGraphicsView):
         ]
         for cid in to_remove:
             self.scene.removeItem(self.conn_items.pop(cid))
-        conn_id = f"conn_{int(time.time() * 1000)}_{len(self.conn_items)}"
-        self._create_connection_item(conn_id, from_id, from_port, to_id)
+        self._create_connection_item(_new_id("conn"), from_id, from_port, to_id)
         self.save_history_state()
         self.settings_manager.play_sound("pop")
 
@@ -351,16 +353,10 @@ class FlowCanvasWidget(QGraphicsView):
             return
         changed = False
         if node.node_type == "process":
-            order = ["+", "-", "*", "/"]
-            cur = node.data.get("operator", "+")
-            idx = order.index(cur) if cur in order else -1
-            node.data["operator"] = order[(idx + 1) % len(order)]
+            node.data["operator"] = next_operator(node.data.get("operator", "+"))
             changed = True
         elif node.node_type == "decision":
-            order = [">", "<", "==", ">=", "<=", "!="]
-            cur = node.data.get("comparator", ">")
-            idx = order.index(cur) if cur in order else -1
-            node.data["comparator"] = order[(idx + 1) % len(order)]
+            node.data["comparator"] = next_comparator(node.data.get("comparator", ">"))
             changed = True
         if changed:
             node.update()
@@ -386,26 +382,27 @@ class FlowCanvasWidget(QGraphicsView):
 
     # ===== استيراد / تصدير بيانات المخطط والتراجع والإعادة =====
     def export_graph_data(self) -> dict:
-        nodes_data = [
-            {
-                "id": n.node_id,
-                "type": n.node_type,
-                "x": n.x(),
-                "y": n.y(),
-                "data": copy.deepcopy(n.data),
-            }
-            for n in self.node_items.values()
-        ]
-        conns_data = [
-            {
-                "id": c.conn_id,
-                "from": c.from_node.node_id,
-                "fromPort": c.from_port,
-                "to": c.to_node.node_id,
-            }
-            for c in self.conn_items.values()
-        ]
-        return {"nodes": nodes_data, "connections": conns_data}
+        return {
+            "nodes": [
+                {
+                    "id": n.node_id,
+                    "type": n.node_type,
+                    "x": n.x(),
+                    "y": n.y(),
+                    "data": copy.deepcopy(n.data),
+                }
+                for n in self.node_items.values()
+            ],
+            "connections": [
+                {
+                    "id": c.conn_id,
+                    "from": c.from_node.node_id,
+                    "fromPort": c.from_port,
+                    "to": c.to_node.node_id,
+                }
+                for c in self.conn_items.values()
+            ],
+        }
 
     def load_graph_data(self, graph_data: dict, push_history: bool = True):
         self.scene.clearSelection()
@@ -418,16 +415,13 @@ class FlowCanvasWidget(QGraphicsView):
         self.runner_dot.setVisible(False)
 
         for n in graph_data.get("nodes", []):
-            item = FlowNodeItem(
+            self._create_node_item(
                 n["id"],
                 n["type"],
                 float(n.get("x", 290)),
                 float(n.get("y", 40)),
                 copy.deepcopy(n.get("data", {})),
-                self,
             )
-            self.scene.addItem(item)
-            self.node_items[item.node_id] = item
 
         for c in graph_data.get("connections", []):
             self._create_connection_item(
@@ -444,72 +438,45 @@ class FlowCanvasWidget(QGraphicsView):
         self.refresh_visuals()
 
     def save_history_state(self):
-        snapshot = json.dumps(self.export_graph_data(), ensure_ascii=False)
-        if self.history_index >= 0 and self.history_stack[self.history_index] == snapshot:
+        graph = self.export_graph_data()
+        if not self.history.push(graph):
             return
-        self.history_stack = self.history_stack[: self.history_index + 1]
-        self.history_stack.append(snapshot)
-        if len(self.history_stack) > 50:
-            self.history_stack.pop(0)
-        self.history_index = len(self.history_stack) - 1
         self._emit_history_flags()
-
-        try:
-            self.autosave_file.write_text(snapshot, encoding="utf-8")
-        except Exception:
-            pass
+        self.repository.save_autosave(graph)
         self.graphChanged.emit()
 
     def _emit_history_flags(self):
-        self.historyStateChanged.emit(
-            self.history_index > 0,
-            self.history_index < len(self.history_stack) - 1,
-        )
+        self.historyStateChanged.emit(self.history.can_undo, self.history.can_redo)
 
     def undo(self):
-        if self.history_index <= 0:
+        state = self.history.undo()
+        if state is None:
             return
-        self.history_index -= 1
-        self.load_graph_data(json.loads(self.history_stack[self.history_index]), push_history=False)
+        self.load_graph_data(state, push_history=False)
         self._emit_history_flags()
 
     def redo(self):
-        if self.history_index >= len(self.history_stack) - 1:
+        state = self.history.redo()
+        if state is None:
             return
-        self.history_index += 1
-        self.load_graph_data(json.loads(self.history_stack[self.history_index]), push_history=False)
+        self.load_graph_data(state, push_history=False)
         self._emit_history_flags()
 
     def load_autosave_if_exists(self) -> bool:
-        if self.autosave_file.exists():
-            try:
-                data = json.loads(self.autosave_file.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("nodes"):
-                    self.load_graph_data(data, push_history=True)
-                    return True
-            except Exception:
-                pass
+        data = self.repository.load_autosave()
+        if data:
+            self.load_graph_data(data, push_history=True)
+            return True
         return False
 
     # ===== حفظ وفتح ملفات .flow =====
     def save_flow_file(self, filepath: str):
-        payload = {
-            "app": "FlowChart_School_v1",
-            "savedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "studentInfo": copy.deepcopy(self.settings_manager.student_info),
-            "graph": self.export_graph_data(),
-        }
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        self.repository.save_flow(filepath, self.export_graph_data(), self.settings_manager.student_info)
 
     def open_flow_file(self, filepath: str):
-        with open(filepath, "r", encoding="utf-8") as f:
-            parsed = json.load(f)
-        graph_data = parsed.get("graph", parsed)
-        if not isinstance(graph_data, dict) or not isinstance(graph_data.get("nodes"), list):
-            raise ValueError("Invalid .flow file")
-        if isinstance(parsed.get("studentInfo"), dict):
-            self.settings_manager.set_student_info(parsed["studentInfo"])
+        graph_data, student_info = self.repository.load_flow(filepath)
+        if student_info is not None:
+            self.settings_manager.set_student_info(student_info)
         self.load_graph_data(graph_data, push_history=True)
 
     # ===== تصدير صورة PNG عالية الدقة =====
@@ -517,70 +484,19 @@ class FlowCanvasWidget(QGraphicsView):
         if not self.node_items:
             return False
 
-        settings = self.settings_manager.settings
-        student = self.settings_manager.student_info
-        fmt_fn = self.settings_manager.format_num
+        def _render_scene(painter: QPainter, target_rect: QRectF):
+            items_rect = self.scene.itemsBoundingRect().adjusted(-20, -20, 20, 20)
+            self.scene.clearSelection()
+            was_dot = self.runner_dot.isVisible()
+            self.runner_dot.setVisible(False)
+            self.scene.render(painter, target_rect, items_rect, Qt.KeepAspectRatio)
+            self.runner_dot.setVisible(was_dot)
 
-        img = QImage(1280, 860, QImage.Format_ARGB32)
-        img.fill(QColor("#f8fafc"))
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(QPainter.TextAntialiasing, True)
-
-        # الترويسة العلوية
-        painter.fillRect(0, 0, 1280, 78, QColor("#1e3a8a"))
-        painter.setPen(QColor("#ffffff"))
-        painter.setFont(QFont("Segoe UI", 16, QFont.Bold))
-        painter.drawText(QRectF(28, 10, 1224, 34), Qt.AlignRight | Qt.AlignVCenter, f"💠 {settings.get('schoolName', '')}")
-
-        painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
-        st_line = (
-            f"الطالب: {student.get('name') or 'غير محدد'}   |   "
-            f"الصف: {student.get('className') or 'غير محدد'}   |   "
-            f"العنوان: {student.get('projectTitle') or 'مخطط انسيابي'}"
+        return self.png_exporter.export(
+            filepath=filepath,
+            scene_render_fn=_render_scene,
+            settings=self.settings_manager.settings,
+            student_info=self.settings_manager.student_info,
+            exec_state=exec_state,
+            fmt_fn=self.settings_manager.format_num,
         )
-        painter.drawText(QRectF(28, 44, 1224, 28), Qt.AlignRight | Qt.AlignVCenter, st_line)
-
-        # إطارات اللوحات
-        painter.setPen(QPen(QColor("#cbd5e1"), 2))
-        painter.setBrush(QBrush(QColor("#ffffff")))
-        painter.drawRoundedRect(360, 96, 896, 740, 12, 12)
-        painter.drawRoundedRect(24, 96, 316, 740, 12, 12)
-
-        # سجل العمليات والنواتج والقيم الحالية على اليسار
-        painter.setPen(QColor("#1e293b"))
-        painter.setFont(QFont("Segoe UI", 13, QFont.Bold))
-        painter.drawText(QRectF(24, 108, 316, 30), Qt.AlignCenter, "⚙️ العمليات المنفذة")
-        painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
-        y = 144
-        for op in exec_state.get("operations_log", [])[:7]:
-            painter.drawText(QRectF(40, y, 284, 24), Qt.AlignRight | Qt.AlignVCenter, f"{fmt_fn(op['num'])} |  {op['text']}")
-            y += 26
-
-        painter.setFont(QFont("Segoe UI", 13, QFont.Bold))
-        painter.drawText(QRectF(24, 348, 316, 30), Qt.AlignCenter, "📈 النواتج")
-        painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
-        y = 384
-        for res in exec_state.get("results_log", [])[:7]:
-            painter.drawText(QRectF(40, y, 284, 24), Qt.AlignRight | Qt.AlignVCenter, f"{fmt_fn(res['num'])} |  {res['text']}")
-            y += 26
-
-        painter.setFont(QFont("Segoe UI", 13, QFont.Bold))
-        painter.drawText(QRectF(24, 588, 316, 30), Qt.AlignCenter, "📦 القيم النهائية والمخرجات")
-        painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
-        y = 624
-        for k, v in exec_state.get("variables", {}).items():
-            painter.drawText(QRectF(40, y, 284, 24), Qt.AlignRight | Qt.AlignVCenter, f"{k} = {fmt_fn(v)}")
-            y += 26
-
-        # رسم المخطط نفسه في المنطقة اليمنى
-        items_rect = self.scene.itemsBoundingRect().adjusted(-20, -20, 20, 20)
-        target_rect = QRectF(380, 114, 856, 704)
-        self.scene.clearSelection()
-        was_dot = self.runner_dot.isVisible()
-        self.runner_dot.setVisible(False)
-        self.scene.render(painter, target_rect, items_rect, Qt.KeepAspectRatio)
-        self.runner_dot.setVisible(was_dot)
-
-        painter.end()
-        return img.save(filepath, "PNG")

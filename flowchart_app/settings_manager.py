@@ -1,15 +1,16 @@
-"""إدارة إعدادات البرنامج وبيانات الطالب والأصوات."""
+"""إدارة إعدادات البرنامج وبيانات الطالب (بدون خلط الصوت أو الواجهة)."""
 
 import copy
 import json
 import os
 import sys
-import threading
 from pathlib import Path
+from typing import Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
 from .constants import DEFAULT_COLORS, DEFAULT_SETTINGS, EASTERN_DIGITS
+from .services.sound_service import SoundService, WindowsBeepSoundService
 
 
 def get_data_dir() -> Path:
@@ -24,7 +25,7 @@ def get_data_dir() -> Path:
         test_file.write_text("ok", encoding="utf-8")
         test_file.unlink()
         return base_dir
-    except Exception:
+    except OSError:
         fallback = Path(os.environ.get("APPDATA", str(Path.home()))) / "FlowChart_School"
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback
@@ -34,7 +35,7 @@ class SettingsManager(QObject):
     settingsChanged = pyqtSignal()
     studentInfoChanged = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, sound_service: Optional[SoundService] = None):
         super().__init__(parent)
         self.data_dir = get_data_dir()
         self.config_file = self.data_dir / "school_config.json"
@@ -42,6 +43,9 @@ class SettingsManager(QObject):
         self.teacher_unlocked_session = False
         self.settings = self._load_settings()
         self.student_info = self._load_student_info()
+        self.sound_service: SoundService = sound_service or WindowsBeepSoundService(
+            lambda: bool(self.settings.get("muteAudio"))
+        )
 
     def _load_settings(self) -> dict:
         data = copy.deepcopy(DEFAULT_SETTINGS)
@@ -55,15 +59,25 @@ class SettingsManager(QObject):
                         colors.update(raw["colors"])
                     data.update(raw)
                     data["colors"] = colors
-                    # تحويل أحجام الخطوط النصية القديمة (مثل "16px") إن وجدت إلى أرقام نقاط
                     if isinstance(data.get("fontSize"), str):
                         digits = "".join(ch for ch in data["fontSize"] if ch.isdigit())
                         px = int(digits) if digits else 16
                         data["fontSize"] = max(10, min(20, round(px * 0.8)))
-            except Exception:
+            except (OSError, ValueError, TypeError):
                 pass
         data.pop("githubUrl", None)
         return data
+
+    def update_settings(self, updates: dict):
+        """تحديث الإعدادات بشكل منضبط وحفظها وإطلاق إشعار التغيير."""
+        sanitized = copy.deepcopy(updates)
+        sanitized.pop("githubUrl", None)
+        if "colors" in sanitized and isinstance(sanitized["colors"], dict):
+            merged_colors = copy.deepcopy(self.settings.get("colors", DEFAULT_COLORS))
+            merged_colors.update(sanitized["colors"])
+            sanitized["colors"] = merged_colors
+        self.settings.update(sanitized)
+        self.save_settings()
 
     def save_settings(self):
         self.settings.pop("githubUrl", None)
@@ -72,7 +86,7 @@ class SettingsManager(QObject):
                 json.dumps(self.settings, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-        except Exception:
+        except OSError:
             pass
         self.settingsChanged.emit()
 
@@ -83,7 +97,7 @@ class SettingsManager(QObject):
                 raw = json.loads(self.student_file.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     default.update(raw)
-            except Exception:
+            except (OSError, ValueError, TypeError):
                 pass
         return default
 
@@ -94,7 +108,7 @@ class SettingsManager(QObject):
                 json.dumps(self.student_info, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-        except Exception:
+        except OSError:
             pass
         self.studentInfoChanged.emit()
 
@@ -109,25 +123,4 @@ class SettingsManager(QObject):
         return text
 
     def play_sound(self, kind: str):
-        if self.settings.get("muteAudio"):
-            return
-
-        def _beep():
-            try:
-                import winsound
-
-                if kind == "step":
-                    winsound.Beep(560, 70)
-                elif kind == "pop":
-                    winsound.Beep(460, 50)
-                elif kind == "success":
-                    winsound.Beep(523, 90)
-                    winsound.Beep(659, 90)
-                    winsound.Beep(784, 150)
-                elif kind == "error":
-                    winsound.Beep(240, 140)
-                    winsound.Beep(190, 180)
-            except Exception:
-                pass
-
-        threading.Thread(target=_beep, daemon=True).start()
+        self.sound_service.play(kind)

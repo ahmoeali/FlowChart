@@ -370,8 +370,7 @@ class SettingsDialog(QDialog):
         if not new_pwd:
             self.notify_fn("يرجى كتابة كلمة السر الجديدة أولاً", "error")
             return
-        self.settings_manager.settings["teacherPassword"] = new_pwd
-        self.settings_manager.save_settings()
+        self.settings_manager.update_settings({"teacherPassword": new_pwd})
         self.edit_new_pwd.clear()
         self.notify_fn("تم تحديث كلمة سر المعلم بنجاح! 🔑", "success")
 
@@ -393,27 +392,36 @@ class SettingsDialog(QDialog):
 
     def _save_and_close(self):
         s = self.settings_manager.settings
-        s["theme"] = self.cb_theme.currentData()
-        s["gridMode"] = self.cb_grid.currentData()
+        updates = {
+            "theme": self.cb_theme.currentData(),
+            "gridMode": self.cb_grid.currentData(),
+        }
 
         if not s.get("lockStudentColors") or self.settings_manager.teacher_unlocked_session:
-            s["fontFamily"] = self.cb_font.currentData()
-            s["fontSize"] = int(self.cb_font_size.currentData())
-            s["shapeTextColor"] = self.btn_text_color.color_hex()
             colors = copy.deepcopy(s.get("colors", DEFAULT_COLORS))
             for key, btn in self.color_btns.items():
                 colors[key] = btn.color_hex()
-            s["colors"] = colors
+            updates.update(
+                {
+                    "fontFamily": self.cb_font.currentData(),
+                    "fontSize": int(self.cb_font_size.currentData()),
+                    "shapeTextColor": self.btn_text_color.color_hex(),
+                    "colors": colors,
+                }
+            )
 
         if self.settings_manager.teacher_unlocked_session:
-            s["schoolName"] = self.edit_school_name.text().strip() or DEFAULT_SETTINGS["schoolName"]
-            s["numeralFormat"] = self.cb_numerals.currentData()
-            s["maxLoopSteps"] = int(self.spin_max_loop.value())
-            s["lockStudentColors"] = self.chk_lock_colors.isChecked()
-            s["muteAudio"] = self.chk_mute_audio.isChecked()
+            updates.update(
+                {
+                    "schoolName": self.edit_school_name.text().strip() or DEFAULT_SETTINGS["schoolName"],
+                    "numeralFormat": self.cb_numerals.currentData(),
+                    "maxLoopSteps": int(self.spin_max_loop.value()),
+                    "lockStudentColors": self.chk_lock_colors.isChecked(),
+                    "muteAudio": self.chk_mute_audio.isChecked(),
+                }
+            )
 
-        s.pop("githubUrl", None)
-        self.settings_manager.save_settings()
+        self.settings_manager.update_settings(updates)
         self.notify_fn("تم حفظ الإعدادات وتطبيقها بنجاح ✅", "success")
         self.accept()
 

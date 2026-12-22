@@ -1,8 +1,9 @@
-"""عناصر الرسم التفاعلية داخل مساحة المخطط الانسيابي (QGraphicsScene)."""
+"""عناصر الرسم التفاعلية داخل مساحة المخطط الانسيابي (مفصولة عن FlowCanvasWidget عبر إشارات Qt)."""
 
 import math
+from typing import Callable, Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt5.QtGui import (
     QBrush,
     QColor,
@@ -22,12 +23,8 @@ from PyQt5.QtWidgets import (
     QMenu,
 )
 
-from .constants import (
-    DEFAULT_COLORS,
-    STEP_HIGHLIGHT_COLORS,
-    get_decision_visual_glyph,
-    get_operator_symbol,
-)
+from .constants import DEFAULT_COLORS, STEP_HIGHLIGHT_COLORS, get_decision_visual_glyph
+from .domain.expressions import format_process_expr
 
 
 def get_node_size(node_type: str):
@@ -38,21 +35,10 @@ def get_node_size(node_type: str):
     return 176.0, 86.0
 
 
-def format_process_expr(data: dict, fmt_fn) -> str:
-    target = data.get("targetVar", "ج")
-    left = fmt_fn(data.get("leftOperand", "أ"))
-    op = data.get("operator", "+")
-    right = fmt_fn(data.get("rightOperand", "ب"))
-    if op == "assign":
-        return f"{target} = {left}"
-    sym = get_operator_symbol(op)
-    return f"{target} = {left} {sym} {right}"
-
-
 class PortItem(QGraphicsEllipseItem):
     """نقطة توصيل مغناطيسية (دخول / خروج / نعم / لا)."""
 
-    def __init__(self, parent_node, port_type: str, x: float, y: float):
+    def __init__(self, parent_node: "FlowNodeItem", port_type: str, x: float, y: float):
         super().__init__(-8, -8, 16, 16, parent_node)
         self.parent_node = parent_node
         self.port_type = port_type
@@ -110,23 +96,38 @@ class PortItem(QGraphicsEllipseItem):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self.port_type in ("out", "yes", "no"):
-            canvas_view = self.parent_node.canvas_view
-            if canvas_view:
-                canvas_view.start_arrow_drag(self.parent_node, self.port_type)
+            self.parent_node.portDragStarted.emit(self.parent_node, self.port_type)
             event.accept()
             return
         super().mousePressEvent(event)
 
 
 class FlowNodeItem(QGraphicsObject):
-    """الشكل الهندسي القابل للتحريك والتحرير والتنفيذ."""
+    """الشكل الهندسي القابل للتحريك والتحرير والتنفيذ — يتواصل عبر إشارات Qt."""
 
-    def __init__(self, node_id: str, node_type: str, x: float, y: float, data: dict, canvas_view):
+    positionMoving = pyqtSignal(str)
+    positionCommitted = pyqtSignal(str)
+    editRequested = pyqtSignal(str)
+    operatorCycleRequested = pyqtSignal(str)
+    deleteRequested = pyqtSignal(str)
+    portDragStarted = pyqtSignal(object, str)
+
+    def __init__(
+        self,
+        node_id: str,
+        node_type: str,
+        x: float,
+        y: float,
+        data: dict,
+        settings_provider: Optional[Callable[[], dict]] = None,
+        format_num_fn: Optional[Callable[[object], str]] = None,
+    ):
         super().__init__()
         self.node_id = node_id
         self.node_type = node_type
         self.data = data
-        self.canvas_view = canvas_view
+        self._settings_provider = settings_provider or (lambda: {"theme": "light", "gridMode": "both", "colors": DEFAULT_COLORS})
+        self._format_num_fn = format_num_fn or str
         self.w, self.h = get_node_size(node_type)
 
         self.is_executing = False
@@ -145,7 +146,7 @@ class FlowNodeItem(QGraphicsObject):
         self.setCursor(Qt.OpenHandCursor)
         self.setAcceptHoverEvents(True)
 
-        self.ports = {}
+        self.ports: dict[str, PortItem] = {}
         self._create_ports()
 
     def _create_ports(self):
@@ -186,7 +187,6 @@ class FlowNodeItem(QGraphicsObject):
         self.update()
 
     def boundingRect(self) -> QRectF:
-        # هامش لشارة الخطوة وتسميات نعم/لا وتوهج التحديد
         return QRectF(-36, -24, self.w + 64, self.h + 52)
 
     def shape(self) -> QPainterPath:
@@ -196,8 +196,8 @@ class FlowNodeItem(QGraphicsObject):
 
     def paint(self, painter: QPainter, option, widget=None):
         painter.setRenderHint(QPainter.Antialiasing, True)
-        settings = self.canvas_view.settings_manager.settings
-        fmt_fn = self.canvas_view.settings_manager.format_num
+        settings = self._settings_provider()
+        fmt_fn = self._format_num_fn
         theme = settings.get("theme", "light")
 
         base_hex = settings.get("colors", {}).get(self.node_type, DEFAULT_COLORS.get(self.node_type, "#2563eb"))
@@ -210,7 +210,6 @@ class FlowNodeItem(QGraphicsObject):
             fill_col = QColor(base_hex)
             fill_col.setAlphaF(0.24 if theme == "dark" else 0.16)
 
-        # هالة التوهج أثناء التنفيذ أو التحديد
         if self.is_executing:
             glow_pen = QPen(QColor("#facc15"), stroke_w + 5.5)
             glow_pen.setJoinStyle(Qt.RoundJoin)
@@ -224,14 +223,12 @@ class FlowNodeItem(QGraphicsObject):
             painter.setBrush(Qt.NoBrush)
             self._draw_geometry(painter)
 
-        # رسم الشكل الأساسي
         pen = QPen(stroke_col, stroke_w)
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
         painter.setBrush(QBrush(fill_col))
         self._draw_geometry(painter)
 
-        # خط النص داخل الشكل
         font_family = settings.get("fontFamily", "Segoe UI")
         font_size = int(settings.get("fontSize", 13))
         if theme == "projector":
@@ -243,10 +240,8 @@ class FlowNodeItem(QGraphicsObject):
         font = QFont(font_family, font_size, QFont.Bold)
         painter.setFont(font)
         painter.setPen(text_color)
-
         self._draw_node_text(painter, font, fmt_fn)
 
-        # تسميات مخرجات شكل القرار (نعم / لا)
         if self.node_type == "decision":
             lbl_font = QFont(font_family, 9, QFont.Bold)
             painter.setFont(lbl_font)
@@ -255,14 +250,12 @@ class FlowNodeItem(QGraphicsObject):
             painter.setPen(QColor("#dc2626"))
             painter.drawText(QRectF(-30, self.h / 2.0 - 25, 32, 20), Qt.AlignCenter, "لا")
 
-        # شارة رقم الخطوة عند التنفيذ
         if (self.is_executed or self.is_executing) and self.step_badge_text:
             badge_font = QFont(font_family, 8, QFont.Bold)
             painter.setFont(badge_font)
             fm = QFontMetrics(badge_font)
             bw = max(36, fm.horizontalAdvance(self.step_badge_text) + 14)
-            bh = 20
-            badge_rect = QRectF(self.w - bw + 8, -12, bw, bh)
+            badge_rect = QRectF(self.w - bw + 8, -12, bw, 20)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QBrush(QColor("#d97706")))
             painter.drawRoundedRect(badge_rect, 10, 10)
@@ -270,7 +263,7 @@ class FlowNodeItem(QGraphicsObject):
             painter.drawText(badge_rect, Qt.AlignCenter, self.step_badge_text)
 
     def _draw_geometry(self, painter: QPainter):
-        if self.node_type in ("start", "end"):
+        if self.node_type in ("start", "end", "connector"):
             painter.drawEllipse(QRectF(5, 5, self.w - 10, self.h - 10))
         elif self.node_type in ("input", "output"):
             poly = QPolygonF(
@@ -294,8 +287,6 @@ class FlowNodeItem(QGraphicsObject):
                 ]
             )
             painter.drawPolygon(poly)
-        elif self.node_type == "connector":
-            painter.drawEllipse(QRectF(5, 5, self.w - 10, self.h - 10))
 
     def _draw_node_text(self, painter: QPainter, font: QFont, fmt_fn):
         d = self.data or {}
@@ -316,15 +307,12 @@ class FlowNodeItem(QGraphicsObject):
                 else:
                     lines.append(f"{v.get('name', 'أ')}={fmt_fn(v.get('value', 0))}")
             if len(lines) >= 3:
-                small_font = QFont(font.family(), max(9, font.pointSize() - 2), QFont.Bold)
-                painter.setFont(small_font)
+                painter.setFont(QFont(font.family(), max(9, font.pointSize() - 2), QFont.Bold))
             painter.drawText(QRectF(18, 4, self.w - 36, self.h - 8), Qt.AlignCenter | Qt.TextWordWrap, "\n".join(lines))
             painter.setFont(font)
         elif self.node_type == "process":
-            expr = format_process_expr(d, fmt_fn)
-            painter.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, expr)
+            painter.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, format_process_expr(d, fmt_fn))
         elif self.node_type == "decision":
-            # رسم الأجزاء الثلاثة من اليسار لليمين لمنع انعكاس رموز المقارنة مع العربية
             first = str(fmt_fn(d.get("leftOperand", "ج")))
             second = str(fmt_fn(d.get("rightOperand", "10")))
             glyph = get_decision_visual_glyph(d.get("comparator", ">"))
@@ -333,29 +321,25 @@ class FlowNodeItem(QGraphicsObject):
             w_second = fm.horizontalAdvance(second)
             w_mid = fm.horizontalAdvance(gap + glyph + gap)
             w_first = fm.horizontalAdvance(first)
-            total_w = w_second + w_mid + w_first
-            start_x = (self.w - total_w) / 2.0
+            start_x = (self.w - (w_second + w_mid + w_first)) / 2.0
             cy = (self.h + fm.ascent() - fm.descent()) / 2.0
             painter.drawText(QPointF(start_x, cy), second)
             painter.drawText(QPointF(start_x + w_second, cy), gap + glyph + gap)
             painter.drawText(QPointF(start_x + w_second + w_mid, cy), first)
         elif self.node_type == "output":
-            if d.get("outputType") == "text":
-                text = f'اطبع\n"{d.get("customText", "نتيجة")}"'
-            else:
-                text = f'اطبع\n{d.get("varName", "ج")}'
+            text = f'اطبع\n"{d.get("customText", "نتيجة")}"' if d.get("outputType") == "text" else f'اطبع\n{d.get("varName", "ج")}'
             painter.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, text)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionChange and self.canvas_view:
+        if change == QGraphicsItem.ItemPositionChange:
             nx = max(10.0, float(value.x()))
             ny = max(10.0, float(value.y()))
-            if self.canvas_view.settings_manager.settings.get("gridMode") == "both":
+            if self._settings_provider().get("gridMode") == "both":
                 nx = round(nx / 12.0) * 12.0
                 ny = round(ny / 12.0) * 12.0
             return QPointF(nx, ny)
-        if change == QGraphicsItem.ItemPositionHasChanged and self.canvas_view:
-            self.canvas_view.update_connections_for_node(self.node_id)
+        if change == QGraphicsItem.ItemPositionHasChanged:
+            self.positionMoving.emit(self.node_id)
         return super().itemChange(change, value)
 
     def mousePressEvent(self, event):
@@ -366,32 +350,28 @@ class FlowNodeItem(QGraphicsObject):
     def mouseReleaseEvent(self, event):
         self.setCursor(Qt.OpenHandCursor)
         if self._drag_start_pos is not None and self._drag_start_pos != self.pos():
-            self.canvas_view.save_history_state()
+            self.positionCommitted.emit(self.node_id)
         self._drag_start_pos = None
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if self.node_type != "connector" and self.canvas_view:
-            self.canvas_view.nodeEditRequested.emit(self.node_id)
+        if self.node_type != "connector":
+            self.editRequested.emit(self.node_id)
         event.accept()
 
     def contextMenuEvent(self, event):
         menu = QMenu()
         menu.setLayoutDirection(Qt.RightToLeft)
-        edit_act = None
-        cycle_act = None
-        if self.node_type != "connector":
-            edit_act = menu.addAction("✏️ تعديل الشكل")
-        if self.node_type in ("process", "decision"):
-            cycle_act = menu.addAction("🔄 تغيير العملية بسرعة")
+        edit_act = menu.addAction("✏️ تعديل الشكل") if self.node_type != "connector" else None
+        cycle_act = menu.addAction("🔄 تغيير العملية بسرعة") if self.node_type in ("process", "decision") else None
         del_act = menu.addAction("🗑️ حذف الشكل")
         chosen = menu.exec_(event.screenPos())
         if chosen == edit_act and edit_act is not None:
-            self.canvas_view.nodeEditRequested.emit(self.node_id)
+            self.editRequested.emit(self.node_id)
         elif chosen == cycle_act and cycle_act is not None:
-            self.canvas_view.cycle_node_operator(self.node_id)
+            self.operatorCycleRequested.emit(self.node_id)
         elif chosen == del_act:
-            self.canvas_view.delete_node(self.node_id)
+            self.deleteRequested.emit(self.node_id)
 
 
 def compute_connection_path(from_node: FlowNodeItem, from_port: str, to_node: FlowNodeItem) -> QPainterPath:
@@ -404,7 +384,6 @@ def compute_connection_path(from_node: FlowNodeItem, from_port: str, to_node: Fl
     path = QPainterPath()
     path.moveTo(start_pt)
 
-    # 1. فرع "لا" الخارج من يسار المعين
     if from_port == "no":
         to_right_x = to_node.x() + to_node.w - 4.0
         if to_node.x() + to_node.w <= from_node.x() + 20.0 and abs(to_cy - from_cy) < 65.0:
@@ -414,7 +393,6 @@ def compute_connection_path(from_node: FlowNodeItem, from_port: str, to_node: Fl
         path.lineTo(to_top)
         return path
 
-    # 2. سهم حلقة تكرارية صاعد للأعلى
     if to_node.y() <= from_node.y():
         from_top_x = from_node.x() + from_node.w / 2.0
         from_top_y = from_node.y() + 4.0
@@ -432,7 +410,6 @@ def compute_connection_path(from_node: FlowNodeItem, from_port: str, to_node: Fl
         path.lineTo(QPointF(to_node.x() + 4.0, to_cy))
         return path
 
-    # 3. سهم عادي نازل للأسفل
     if abs(start_pt.x() - to_top.x()) < 8.0:
         path.lineTo(to_top)
         return path
@@ -447,13 +424,22 @@ def compute_connection_path(from_node: FlowNodeItem, from_port: str, to_node: Fl
 class ConnectionItem(QGraphicsPathItem):
     """سهم الربط بين شكلين مع رأس سهم مثلثي."""
 
-    def __init__(self, conn_id: str, from_node: FlowNodeItem, from_port: str, to_node: FlowNodeItem, canvas_view):
+    def __init__(
+        self,
+        conn_id: str,
+        from_node: FlowNodeItem,
+        from_port: str,
+        to_node: FlowNodeItem,
+        theme_provider: Optional[Callable[[], str]] = None,
+        on_delete: Optional[Callable[[str], None]] = None,
+    ):
         super().__init__()
         self.conn_id = conn_id
         self.from_node = from_node
         self.from_port = from_port or "out"
         self.to_node = to_node
-        self.canvas_view = canvas_view
+        self._theme_provider = theme_provider or (lambda: "light")
+        self._on_delete = on_delete
         self.active_flow = False
         self.setZValue(5)
         self.setFlags(QGraphicsItem.ItemIsSelectable)
@@ -478,15 +464,13 @@ class ConnectionItem(QGraphicsPathItem):
 
     def paint(self, painter: QPainter, option, widget=None):
         painter.setRenderHint(QPainter.Antialiasing, True)
-        theme = self.canvas_view.settings_manager.settings.get("theme", "light")
+        theme = self._theme_provider()
         if self.active_flow:
             color = QColor("#f59e0b")
-            width = 4.2
-            pen = QPen(color, width, Qt.DashLine, Qt.RoundCap, Qt.RoundJoin)
+            pen = QPen(color, 4.2, Qt.DashLine, Qt.RoundCap, Qt.RoundJoin)
         elif self.isSelected():
             color = QColor("#2563eb")
-            width = 3.8
-            pen = QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            pen = QPen(color, 3.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         else:
             if theme == "dark":
                 color = QColor("#94a3b8")
@@ -502,7 +486,6 @@ class ConnectionItem(QGraphicsPathItem):
         path = self.path()
         painter.drawPath(path)
 
-        # رسم رأس السهم المثلثي عند نهاية المسار
         if path.length() > 8.0:
             end_pt = path.pointAtPercent(1.0)
             angle = math.radians(-path.angleAtPercent(0.99))
@@ -523,8 +506,8 @@ class ConnectionItem(QGraphicsPathItem):
         menu = QMenu()
         menu.setLayoutDirection(Qt.RightToLeft)
         del_act = menu.addAction("🗑️ حذف السهم")
-        if menu.exec_(event.screenPos()) == del_act:
-            self.canvas_view.delete_connection(self.conn_id)
+        if menu.exec_(event.screenPos()) == del_act and self._on_delete is not None:
+            self._on_delete(self.conn_id)
 
 
 class RunnerDotItem(QGraphicsEllipseItem):
